@@ -4,7 +4,17 @@ import tempfile
 import unittest
 
 from thesagra import DatabaseFile
-from thesagra.storage.page import PAGE_SIZE, PageError
+from thesagra.storage.page import (
+    HEADER,
+    HEADER_SIZE,
+    PAGE_KIND_DATA_CHAIN,
+    PAGE_SIZE,
+    PageError,
+    decode_data_chain_payload,
+    decode_page,
+    encode_data_chain_payload,
+    encode_page,
+)
 
 
 class DatabaseFileTests(unittest.TestCase):
@@ -27,6 +37,70 @@ class DatabaseFileTests(unittest.TestCase):
 
         reopened = DatabaseFile.open(self.path)
         self.assertEqual(reopened.read_records(page_id), [tuple(row) for row in records])
+
+    def test_version_one_pages_remain_readable(self):
+        db = DatabaseFile.create(self.path)
+        page_id = db.allocate_page()
+        db.write_records(page_id, [(1, "legacy")])
+
+        with open(self.path, "r+b") as file:
+            for legacy_page_id in (0, page_id):
+                file.seek(legacy_page_id * PAGE_SIZE)
+                page = file.read(PAGE_SIZE)
+                magic, _, kind, stored_page_id, length, checksum = (
+                    HEADER.unpack(page[:HEADER_SIZE])
+                )
+                legacy_header = HEADER.pack(
+                    magic,
+                    1,
+                    kind,
+                    stored_page_id,
+                    length,
+                    checksum,
+                )
+                file.seek(legacy_page_id * PAGE_SIZE)
+                file.write(legacy_header + page[HEADER_SIZE:])
+
+        reopened = DatabaseFile.open(self.path)
+        self.assertEqual(reopened.read_records(page_id), [(1, "legacy")])
+
+    def test_large_table_uses_chained_pages_and_reuses_them_after_shrink(self):
+        db = DatabaseFile.create(self.path)
+        page_id = db.allocate_page()
+        records = [(index, "x" * 1000) for index in range(12)]
+
+        db.write_records(page_id, records)
+        allocated_page_count = db.page_count()
+        self.assertGreater(allocated_page_count, 3)
+        self.assertEqual(db.read_records(page_id), records)
+
+        db.write_records(page_id, records[:2])
+        self.assertEqual(db.page_count(), allocated_page_count)
+        self.assertEqual(
+            DatabaseFile.open(self.path).read_records(page_id),
+            records[:2],
+        )
+
+    def test_data_chain_cycle_fails_safely(self):
+        db = DatabaseFile.create(self.path)
+        page_id = db.allocate_page()
+        db.write_records(
+            page_id,
+            [(index, "x" * 1000) for index in range(12)],
+        )
+        _, payload = decode_page(db._read_page(page_id), page_id)
+        _, data_payload = decode_data_chain_payload(payload)
+        db._write_page(
+            page_id,
+            encode_page(
+                page_id,
+                PAGE_KIND_DATA_CHAIN,
+                encode_data_chain_payload(page_id, data_payload),
+            ),
+        )
+
+        with self.assertRaisesRegex(PageError, "cycle"):
+            db.read_records(page_id)
 
     def test_empty_record_is_supported(self):
         db = DatabaseFile.create(self.path)

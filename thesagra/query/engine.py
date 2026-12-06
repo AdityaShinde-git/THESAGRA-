@@ -20,7 +20,6 @@ from .parser import (
 )
 from ..relational.types import normalize_type, coerce_value, TypeErrorValue
 from ..transactions.wal import WAL
-from ..storage.page import encode_page, encode_data_payload, PAGE_KIND_DATA
 from .parser import Begin, Commit, Rollback
 from .parser import GraphMatch
 import json
@@ -203,14 +202,15 @@ class RelationalEngine:
         if self.active_transaction is None:
             raise QueryError("No active transaction")
         transaction_id = self.active_transaction
+        page_updates = {}
         for page_id, records in self.pending_pages.items():
-            payload = encode_data_payload(records)
-            page = encode_page(page_id, PAGE_KIND_DATA, payload)
+            page_updates.update(
+                self.database.prepare_record_pages(page_id, records)
+            )
+        for page_id, page in page_updates.items():
             self.wal.append_page(transaction_id, page_id, page)
         self.wal.commit(transaction_id)
-        for page_id, records in self.pending_pages.items():
-            payload = encode_data_payload(records)
-            page = encode_page(page_id, PAGE_KIND_DATA, payload)
+        for page_id, page in page_updates.items():
             self.database._write_page(page_id, page)
         self.pending_pages = {}
         self.active_transaction = None
@@ -237,14 +237,15 @@ class RelationalEngine:
         if self.active_transaction is not None:
             self.pending_pages[page_id] = records
             return
-        payload = encode_data_payload(records)
-        page = encode_page(page_id, PAGE_KIND_DATA, payload)
+        page_updates = self.database.prepare_record_pages(page_id, records)
         transaction_id = self.next_transaction_id
         self.next_transaction_id += 1
         self.wal.begin(transaction_id)
-        self.wal.append_page(transaction_id, page_id, page)
+        for target_page_id, page in page_updates.items():
+            self.wal.append_page(transaction_id, target_page_id, page)
         self.wal.commit(transaction_id)
-        self.database._write_page(page_id, page)
+        for target_page_id, page in page_updates.items():
+            self.database._write_page(target_page_id, page)
 
     def _blob_directory(self):
         path = os.path.splitext(self.database.path)[0] + ".blobs"

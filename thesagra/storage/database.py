@@ -4,12 +4,17 @@ from typing import Iterable
 from .page import (
     MAGIC,
     PAGE_SIZE,
+    HEADER_SIZE,
     PAGE_KIND_DATABASE,
     PAGE_KIND_DATA,
+    PAGE_KIND_DATA_CHAIN,
     PageError,
     decode_data_payload,
+    decode_data_chain_payload,
     decode_page,
     encode_data_payload,
+    encode_data_payload_chunks,
+    encode_data_chain_payload,
     encode_page,
 )
 
@@ -69,16 +74,110 @@ class DatabaseFile:
         return page_id
 
     def write_records(self, page_id: int, records: Iterable[Iterable]):
-        payload = encode_data_payload(records)
-        page = encode_page(page_id, PAGE_KIND_DATA, payload)
-        self._write_page(page_id, page)
+        page_updates = self.prepare_record_pages(page_id, records)
+        for target_page_id, page in page_updates.items():
+            self._write_page(target_page_id, page)
 
     def read_records(self, page_id: int):
         page = self._read_page(page_id)
         kind, payload = decode_page(page, page_id)
-        if kind != PAGE_KIND_DATA:
+        if kind == PAGE_KIND_DATA:
+            return decode_data_payload(payload)
+        if kind == PAGE_KIND_DATA_CHAIN:
+            return self._read_data_chain(page_id)[1]
+        raise PageError(f"Page {page_id} is not a data page")
+
+    def prepare_record_pages(
+        self,
+        page_id: int,
+        records: Iterable[Iterable],
+    ) -> dict[int, bytes]:
+        records = [tuple(record) for record in records]
+        kind, _ = decode_page(self._read_page(page_id), page_id)
+        if kind not in (PAGE_KIND_DATA, PAGE_KIND_DATA_CHAIN):
             raise PageError(f"Page {page_id} is not a data page")
-        return decode_data_payload(payload)
+
+        direct_payloads = encode_data_payload_chunks(
+            records,
+            PAGE_SIZE - HEADER_SIZE,
+        )
+        if kind == PAGE_KIND_DATA and len(direct_payloads) == 1:
+            return {
+                page_id: encode_page(
+                    page_id,
+                    PAGE_KIND_DATA,
+                    direct_payloads[0],
+                )
+            }
+
+        chain_capacity = PAGE_SIZE - HEADER_SIZE - 4
+        try:
+            payloads = encode_data_payload_chunks(records, chain_capacity)
+        except ValueError:
+            if kind == PAGE_KIND_DATA_CHAIN and len(direct_payloads) == 1:
+                return {
+                    page_id: encode_page(
+                        page_id,
+                        PAGE_KIND_DATA,
+                        direct_payloads[0],
+                    )
+                }
+            raise
+
+        existing_page_ids = (
+            self._read_data_chain(page_id)[0]
+            if kind == PAGE_KIND_DATA_CHAIN
+            else [page_id]
+        )
+        page_ids = list(existing_page_ids)
+        while len(page_ids) < len(payloads):
+            page_ids.append(self.allocate_page())
+
+        empty_payload = encode_data_payload([])
+        page_updates = {}
+        for index, target_page_id in enumerate(page_ids):
+            data_payload = (
+                payloads[index]
+                if index < len(payloads)
+                else empty_payload
+            )
+            next_page_id = (
+                page_ids[index + 1]
+                if index + 1 < len(page_ids)
+                else 0
+            )
+            page_updates[target_page_id] = encode_page(
+                target_page_id,
+                PAGE_KIND_DATA_CHAIN,
+                encode_data_chain_payload(next_page_id, data_payload),
+            )
+        return page_updates
+
+    def _read_data_chain(
+        self,
+        root_page_id: int,
+    ) -> tuple[list[int], list[tuple]]:
+        page_ids = []
+        records = []
+        visited = set()
+        current_page_id = root_page_id
+        while current_page_id:
+            if current_page_id in visited:
+                raise PageError("Data page chain contains a cycle")
+            visited.add(current_page_id)
+            kind, payload = decode_page(
+                self._read_page(current_page_id),
+                current_page_id,
+            )
+            if kind != PAGE_KIND_DATA_CHAIN:
+                raise PageError(
+                    f"Page {current_page_id} is not a chained data page"
+                )
+            next_page_id, data_payload = decode_data_chain_payload(payload)
+            records.extend(decode_data_payload(data_payload))
+            page_ids.append(current_page_id)
+            current_page_id = next_page_id
+        return page_ids, records
 
     def _read_page(self, page_id: int) -> bytes:
         if page_id < 0 or page_id >= self.page_count():
