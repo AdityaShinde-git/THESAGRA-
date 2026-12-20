@@ -3,14 +3,17 @@ import zlib
 from typing import Iterable
 
 PAGE_SIZE = 4096
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
+SUPPORTED_FORMAT_VERSIONS = (1, FORMAT_VERSION)
 
 MAGIC = b"TSG1"
 PAGE_KIND_DATABASE = 1
 PAGE_KIND_DATA = 2
+PAGE_KIND_DATA_CHAIN = 3
 
 HEADER = struct.Struct(">4sHHIII")
 HEADER_SIZE = HEADER.size
+DATA_CHAIN_POINTER = struct.Struct(">I")
 
 
 class PageError(Exception):
@@ -103,15 +106,72 @@ def decode_record(payload: bytes):
 
 
 def encode_data_payload(records: Iterable[Iterable]) -> bytes:
-    encoded_records = [encode_record(record) for record in records]
-    payload = b"".join(
-        struct.pack(">I", len(record)) + record
-        for record in encoded_records
+    payloads = encode_data_payload_chunks(
+        records,
+        PAGE_SIZE - HEADER_SIZE,
     )
-    result = struct.pack(">I", len(encoded_records)) + payload
-    if len(result) > PAGE_SIZE - HEADER_SIZE:
+    if len(payloads) != 1:
         raise ValueError("Records exceed one page")
-    return result
+    return payloads[0]
+
+
+def encode_data_payload_chunks(
+    records: Iterable[Iterable],
+    max_payload_size: int,
+) -> list[bytes]:
+    if max_payload_size < 4:
+        raise ValueError("Data payload capacity is too small")
+
+    chunks = []
+    encoded_records = []
+    payload_size = 4
+    for record in records:
+        encoded = encode_record(record)
+        framed_size = 4 + len(encoded)
+        if payload_size + framed_size > max_payload_size:
+            if not encoded_records:
+                raise ValueError("Records exceed one page")
+            chunks.append(
+                struct.pack(">I", len(encoded_records))
+                + b"".join(
+                    struct.pack(">I", len(item)) + item
+                    for item in encoded_records
+                )
+            )
+            encoded_records = []
+            payload_size = 4
+            if payload_size + framed_size > max_payload_size:
+                raise ValueError("Records exceed one page")
+        encoded_records.append(encoded)
+        payload_size += framed_size
+
+    if encoded_records or not chunks:
+        chunks.append(
+            struct.pack(">I", len(encoded_records))
+            + b"".join(
+                struct.pack(">I", len(item)) + item
+                for item in encoded_records
+            )
+        )
+    return chunks
+
+
+def encode_data_chain_payload(
+    next_page_id: int,
+    data_payload: bytes,
+) -> bytes:
+    if next_page_id < 0:
+        raise ValueError("Next page ID cannot be negative")
+    return DATA_CHAIN_POINTER.pack(next_page_id) + data_payload
+
+
+def decode_data_chain_payload(payload: bytes) -> tuple[int, bytes]:
+    if len(payload) < DATA_CHAIN_POINTER.size + 4:
+        raise PageError("Truncated chained data page")
+    next_page_id = DATA_CHAIN_POINTER.unpack(
+        payload[:DATA_CHAIN_POINTER.size]
+    )[0]
+    return next_page_id, payload[DATA_CHAIN_POINTER.size:]
 
 
 def decode_data_payload(payload: bytes):
@@ -161,7 +221,7 @@ def decode_page(page: bytes, expected_page_id: int):
     )
     if magic != MAGIC:
         raise PageError("Invalid page magic")
-    if version != FORMAT_VERSION:
+    if version not in SUPPORTED_FORMAT_VERSIONS:
         raise PageError(f"Unsupported format version: {version}")
     if page_id != expected_page_id:
         raise PageError(

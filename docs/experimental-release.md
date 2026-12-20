@@ -47,3 +47,6 @@ workload.
 
 On-disk page and wire formats are versioned. A format or protocol change must
 record migration and compatibility behavior before it is released.
+Format version 2 readers can open version-1 pages, but older readers cannot
+open version-2 pages. Back up databases before upgrading, and upgrade every
+process that accesses a database before writing it with version 2.

@@ -52,6 +52,45 @@ class RelationalEngineTests(unittest.TestCase):
         self.assertEqual(result.columns, ["name", "id"])
         self.assertEqual(result.rows, [("Linus", 2), ("Ada", 1)])
 
+    def test_large_table_transaction_recovers_all_chained_pages(self):
+        engine = self.engine()
+        self.execute(
+            engine,
+            "CREATE TABLE audit_events (id INTEGER PRIMARY KEY, detail TEXT);",
+        )
+        table = engine.catalog.get_table("audit_events")
+        records = [(index, "x" * 1000) for index in range(12)]
+
+        engine.begin()
+        engine.write_records(table.page_id, records)
+        engine.commit()
+        self.assertEqual(engine.read_records(table.page_id), records)
+
+        engine.begin()
+        engine.write_records(table.page_id, records[:2])
+        engine.rollback()
+        self.assertEqual(engine.read_records(table.page_id), records)
+
+        with patch.object(
+            engine.database,
+            "_write_page",
+            side_effect=OSError("simulated page installation failure"),
+        ):
+            engine.begin()
+            engine.write_records(
+                table.page_id,
+                records + [(12, "recovered" * 100)],
+            )
+            with self.assertRaises(OSError):
+                engine.commit()
+
+        recovered = self.engine()
+        recovered_table = recovered.catalog.get_table("audit_events")
+        self.assertEqual(
+            recovered.read_records(recovered_table.page_id),
+            records + [(12, "recovered" * 100)],
+        )
+
     def test_primary_key_and_type_constraints(self):
         engine = self.engine()
         self.execute(
