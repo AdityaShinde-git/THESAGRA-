@@ -40,7 +40,6 @@ SQL and transactions · Graph data · Blob storage · Client/server · Workbench
 | Client/server | Connect over the THESAGRA protocol with the Python SDK | [Network protocol](docs/network-protocol.md) · [Python driver](docs/python-driver.md) |
 | Workbenches | Use a Tkinter desktop UI or browser-based workbench | [Modern workbench](docs/modern-workbench.md) |
 | Operations | Backups, restore, integrity checks, and workers | [Operations guide](docs/operations.md) |
-| Example application | Run Stockroom, an inventory and order-management app | [Stockroom guide](inventory_app/README.md) |
 
 THESAGRA implements its own SQL parser, storage engine, and network protocol.
 It is **not PostgreSQL-compatible** and is not a drop-in replacement for a
@@ -176,7 +175,6 @@ python -m unittest discover -s tests -v
 | Path | Contents |
 | --- | --- |
 | `thesagra/` | Database engine, query layer, server, clients, and workbenches |
-| `inventory_app/` | Stockroom example application and its static UI |
 | `drivers/` | Node.js and PHP client drivers |
 | `tests/` | Automated test suite |
 | `docs/` | Technical guides and experimental limitations |
