@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Build and test output
+build/
+dist/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Local databases created by README examples and Stockroom
+thesagra_demo.tsg
+thesagra_demo.wal
+thesagra_demo.audit.jsonl
+thesagra_demo.blobs/
+demo.db
+demo.db.tasks.sqlite3
+demo.wal
+demo.audit.jsonl
+demo.blobs/
+stockroom.db
+stockroom.db.tasks.sqlite3
+stockroom.wal
+stockroom.audit.jsonl
+stockroom.blobs/

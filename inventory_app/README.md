@@ -1,61 +1,82 @@
 # Stockroom
 
-Stockroom is a local inventory and order-management portfolio application.
-It uses FastAPI for the Python API, a small browser UI, and the THESAGRA
-database for persistent products, orders, and order items.
+Stockroom is a small inventory and order-management application demonstrating
+THESAGRA from a Python web application. It has a FastAPI backend, a static
+browser interface, and a `THESAGRA` storage backend.
 
-## Run locally
+## Requirements
 
-From the repository root, install the project and run the app:
+- Python 3.11 or newer
+- The THESAGRA project dependencies
+
+From the repository root, install the project in editable mode and start
+Stockroom:
 
 ```powershell
 python -m pip install -e .
 python -m inventory_app
 ```
 
-Open `http://127.0.0.1:8000`. By default, the app creates `stockroom.db` in
-the current directory on first run. Set `THESAGRA_DB_PATH` to use another
-local database file. Interactive API documentation is available at `/docs`.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000). The API documentation is
+available at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs).
 
-## Connect to a THESAGRA server
+## Database configuration
 
-Set `THESAGRA_URL` on the server-side Stockroom API deployment to use a
-remote THESAGRA database instead of a local file:
+By default, Stockroom creates `stockroom.db` in the current working directory
+on first startup. Set `THESAGRA_DB_PATH` in the environment to select another
+local database file:
+
+```powershell
+$env:THESAGRA_DB_PATH = "C:\data\stockroom.db"
+python -m inventory_app
+```
+
+To connect the server-side application to an existing THESAGRA server, set
+`THESAGRA_URL`:
 
 ```text
 thesagra://stockroom_app:<url-encoded-password>@<private-host>:5439/stockroom
 ```
 
 The database, user, and `CONNECT`, `READ`, and `WRITE` grants must already
-exist. Stockroom creates its three tables on first connection; the database
-user therefore needs permission to create tables. Set `THESAGRA_TLS=true`
-when the server connection uses TLS, and optionally set `THESAGRA_TLS_CA` to
-the CA certificate path. Keep the URL in the API host's secret environment
-variables, never in browser code or source control. When `THESAGRA_URL` is
-unset, the app uses local-file mode.
+exist. Stockroom creates its tables on first connection, so the database user
+also needs permission to create tables. Set `THESAGRA_TLS=true` to enable TLS;
+optionally set `THESAGRA_TLS_CA` to the CA certificate path.
 
-## First-release features
+Keep connection URLs and credentials in the API host's secret environment
+configuration. Never put them in browser code or source control. When
+`THESAGRA_URL` is unset, Stockroom uses local-file mode.
 
-- Add and browse products with SKU, unit price, and available stock.
-- Place a customer order against in-stock products.
-- Update stock and write the order plus its line items in one transaction.
-- View inventory totals and sales summary.
-- Use the same-origin browser UI or the documented JSON API.
+## Features
 
-## API
+- Add and browse products with a SKU, unit price, and available stock.
+- Place customer orders for in-stock products.
+- Update stock and write an order with its line items in one transaction.
+- View inventory totals and a sales summary.
+- Use the same-origin browser interface or the JSON API.
 
-- `GET /api/products`, `POST /api/products`
-- `GET /api/orders`, `POST /api/orders`
+## API endpoints
+
+- `GET /api/products` and `POST /api/products`
+- `GET /api/orders` and `POST /api/orders`
 - `GET /api/summary`
 
 ## Architecture and limitations
 
-The UI is static HTML, CSS, and JavaScript. FastAPI validates requests and
-serves JSON endpoints. `InventoryStore` keeps all THESAGRA access behind one
-thread lock and uses bound SQL values; order placement uses a THESAGRA
-transaction so failed orders do not reduce stock.
+The interface is static HTML, CSS, and JavaScript. FastAPI validates requests
+and serves the JSON API. `InventoryStore` centralizes THESAGRA access behind a
+thread lock; order placement uses a THESAGRA transaction so a failed order
+does not reduce stock.
 
-THESAGRA is an experimental database prototype, so this application is for
+THESAGRA is an experimental database prototype. This example is intended for
 local development and portfolio demonstration, not production or untrusted
-public networks. For deployment, use a persistent host and protect the API
-with authentication and HTTPS before exposing it.
+public networks. Before deployment, use a persistent host and protect the API
+with authentication and HTTPS.
+
+## Tests
+
+From the repository root, run the focused application tests:
+
+```powershell
+python -m unittest discover -s tests -p test_inventory_app.py -v
+```
